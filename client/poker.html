@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Rody's Planning Poker</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    background: linear-gradient(135deg, #1f2933, #111827);
+    color: #f9fafb;
+    padding: 30px;
+    transition: transform 0.8s ease;
+  }
+  body.mirrored {
+    transform: rotate(180deg) scaleX(-1);
+  }
+
+  h1 { text-align: center; margin-bottom: 10px; }
+  .card {
+    background: #1f2933;
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+    max-width: 900px;
+    margin: 0 auto 20px auto;
+  }
+  .row { display: flex; gap: 15px; flex-wrap: wrap; justify-content: center; }
+  input, button {
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: none;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  input { background: #374151; color: white; }
+  button { background: #3b82f6; color: white; }
+  button.secondary { background: #6b7280; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .fib-buttons button {
+    background: #374151;
+    margin: 5px;
+    min-width: 60px;
+    font-size: 18px;
+  }
+  .fib-buttons button.selected {
+    background: #22c55e;
+    color: #052e16;
+    font-weight: bold;
+  }
+
+  .results {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 15px;
+    margin-top: 15px;
+    perspective: 1000px;
+    transform-style: preserve-3d;
+    transition: transform 0.8s ease;
+  }
+
+  .results.rotated {
+    transform: rotateY(360deg);
+  }
+
+  .result-card {
+    background: #111827;
+    border-radius: 14px;
+    padding: 15px;
+    text-align: center;
+    font-size: 18px;
+    box-shadow: inset 0 0 0 1px #374151;
+    position: relative;
+    transform-style: preserve-3d;
+    transition: transform 0.6s ease;
+    height: 80px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+  }
+
+  .result-card.flipped {
+    transform: rotateY(180deg);
+  }
+
+  .result-card .front,
+  .result-card .back {
+    position: absolute;
+    width: 100%;
+    backface-visibility: hidden;
+    top: 0;
+    left: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .result-card .back {
+    transform: rotateY(180deg);
+    color: #22c55e;
+    font-weight: bold;
+  }
+
+  .hidden { color: #6b7280; font-style: italic; }
+
+  #toast-container {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 9999;
+    animation: containerIn 0.5s ease-in;
+  }
+
+  @keyframes containerIn {
+    from { opacity: 0; transform: translateY(15px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  #toast-container div {
+    background: #dc2626;
+    color: #fff;
+    padding: 10px 15px;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    font-size: 14px;
+    opacity: 0;
+    transform: translateY(10px);
+    transition: opacity 0.4s ease, transform 0.4s ease;
+    margin-bottom: 5px;
+  }
+
+  #resultsVotedIcon {
+    margin-left: 10px;
+    color: #22c55e;
+    font-size: 18px;
+    vertical-align: middle;
+  }
+
+  /* Monkey overlay */
+  #monkeyOverlay {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    font-size: 25vw;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s ease;
+    z-index: 9998;
+  }
+  #monkeyOverlay.show {
+    opacity: 1;
+  }
+</style>
+</head>
+<body>
+<h1>Rody's Planning Poker</h1>
+
+<div class="card">
+  <h3>Who are you?</h3>
+  <div class="row">
+    <input id="playerInput" placeholder="Type your name" />
+  </div>
+</div>
+
+<div class="card">
+  <h3>Choose your estimate</h3>
+  <div class="row fib-buttons" id="fibButtons"></div>
+</div>
+
+<div class="card">
+  <h3>Control</h3>
+  <div class="row">
+    <button id="revealBtn">Reveal Cards</button>
+    <button id="resetBtn" class="secondary">Reset</button>
+    <button id="dontPressBtn" style="background:#dc2626;">Do Not Press Me</button>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Results <span id="resultsVotedIcon" style="display:none;">✅</span></h3>
+  <div class="results" id="results"></div>
+</div>
+
+<!-- Monkey overlay -->
+<div id="monkeyOverlay">🐵</div>
+
+<div id="toast-container"></div>
+
+<script>
+const fibonacci = [1, 2, 3, 5, 8, 13, 21, "☕", "?", "🚀"];
+let state = {};
+let revealed = false;
+
+
+const playerInput = document.getElementById("playerInput");
+const fibButtonsDiv = document.getElementById("fibButtons");
+const resultsDiv = document.getElementById("results");
+const revealBtn = document.getElementById("revealBtn");
+const resetBtn = document.getElementById("resetBtn");
+const resultsVotedIcon = document.getElementById("resultsVotedIcon");
+const dontPressBtn = document.getElementById("dontPressBtn");
+dontPressBtn.disabled = true;
+const monkeyOverlay = document.getElementById("monkeyOverlay");
+
+let mirrored = false;
+let lastPressTime = 0;
+
+function showToast(message, duration = 3000) {
+  const container = document.getElementById("toast-container");
+  const toast = document.createElement("div");
+  toast.textContent = message;
+  container.appendChild(toast);
+
+  requestAnimationFrame(() => {
+    toast.style.opacity = "1";
+    toast.style.transform = "translateY(0)";
+  });
+
+  setTimeout(() => {
+    toast.style.opacity = "0";
+    toast.style.transform = "translateY(10px)";
+    toast.addEventListener("transitionend", () => toast.remove());
+  }, duration);
+}
+
+let ws;
+function connectWebSocket() {
+  ws = new WebSocket('ws://<yourdomain>/planningpoker:8080');
+  ws.onopen = () => console.log('WebSocket connected');
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if(msg.type === 'state') {
+      state = msg.state;
+      revealed = msg.revealed;
+      updateResults(revealed);
+    } else if(msg.type === 'reset') {
+      state = {};
+      revealed = false;
+      resultsDiv.innerHTML = "";
+      resultsDiv.classList.remove("rotated");
+      resultsVotedIcon.style.display = "none";
+      fibButtonsDiv.querySelectorAll("button").forEach(b => b.classList.remove("selected"));
+    } else if(msg.type === 'toast') {
+      showToast(msg.toastmessage);
+    }
+  };
+
+  ws.onclose = () => setTimeout(connectWebSocket, 2000);
+  ws.onerror = (err) => console.error('WebSocket error', err);
+}
+connectWebSocket();
+
+function renderFibButtons() {
+  fibButtonsDiv.innerHTML = "";
+  fibonacci.forEach(val => {
+    const btn = document.createElement("button");
+    btn.textContent = val;
+    btn.onclick = () => selectValue(val, btn);
+    btn.disabled = true;
+    fibButtonsDiv.appendChild(btn);
+  });
+}
+
+function selectValue(value, btn) {
+  const player = playerInput.value.trim();
+  if(!player) return showToast("Please enter your name");
+  if(revealed) return showToast("Please reset before voting again");
+
+  playerInput.disabled = true;
+  fibButtonsDiv.querySelectorAll("button").forEach(b => b.classList.remove("selected"));
+  btn.classList.add("selected");
+
+  if(ws.readyState === WebSocket.OPEN){
+    ws.send(JSON.stringify({type:'vote', player, value}));
+  }
+}
+
+function updateResults(revealed) {
+  resultsVotedIcon.style.display = revealed ? "inline" : "none";
+  resultsDiv.classList.toggle("rotated", revealed);
+  resultsDiv.innerHTML = "";
+  Object.keys(state).forEach(player => {
+    const div = document.createElement("div");
+    div.className = "result-card";
+    const front = document.createElement("div");
+    front.className = "front";
+    front.innerHTML = `<strong>${player}</strong><br><span class='hidden'>Hidden</span>`;
+    const back = document.createElement("div");
+    back.className = "back";
+    back.innerHTML = `<strong>${player}</strong><br>${state[player] ?? "No vote"}`;
+    div.appendChild(front);
+    div.appendChild(back);
+    if(revealed) div.classList.add("flipped");
+    resultsDiv.appendChild(div);
+  });
+}
+
+revealBtn.onclick = () => {
+  if(ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'reveal'}));
+};
+
+resetBtn.onclick = () => {
+  if(ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'reset'}));
+  state = {};
+  revealed = false;
+  resultsDiv.innerHTML = "";
+  resultsDiv.classList.remove("rotated");
+  resultsVotedIcon.style.display = "none";
+  fibButtonsDiv.querySelectorAll("button").forEach(b => b.classList.remove("selected"));
+};
+
+let joinAnnounced = false;
+
+playerInput.addEventListener("blur", () => {
+  const player = playerInput.value.trim();
+  const hasName = player.length > 0;
+  fibButtonsDiv.querySelectorAll("button").forEach(btn => btn.disabled = !hasName);
+  revealBtn.disabled = !hasName;
+  resetBtn.disabled = !hasName;
+  dontPressBtn.disabled =!hasName;  // Enable "Do Not Press Me" only if name entered
+
+  playerInput.disabled = hasName;
+  if(player && !joinAnnounced && ws.readyState === WebSocket.OPEN){
+    ws.send(JSON.stringify({type:'toast', toastmessage:`${player} joined the planning`}));
+    joinAnnounced = true;
+  }
+});
+
+playerInput.addEventListener("keydown", (e) => {
+  if(e.key === "Enter") {
+    e.preventDefault(); // prevent form submission or other default behavior
+    playerInput.blur(); // remove focus, triggering the same blur logic
+  }
+});
+
+
+
+dontPressBtn.onclick = () => {
+  const now = Date.now();
+  const player = playerInput.value.trim() || "Unknown";
+
+  if(now - lastPressTime < 10000){
+    showToast("Wait 10 seconds before pressing again!");
+    return;
+  }
+
+  lastPressTime = now;
+
+  // Show monkey overlay
+  monkeyOverlay.classList.add("show");
+
+  setTimeout(() => {
+    monkeyOverlay.classList.remove("show");
+    mirrored = !mirrored;
+    document.body.classList.toggle("mirrored", mirrored);
+  }, 2000); // 1 second monkey display
+
+  // Send toast to others
+  if(ws.readyState === WebSocket.OPEN){
+    ws.send(JSON.stringify({type:'toast', toastmessage:`User ${player} did press the Do Not Press Me button 🐵`}));
+  } else {
+    showToast(`User ${player} did press the Do Not Press Me button 🐵`);
+  }
+};
+
+revealBtn.disabled = true;
+resetBtn.disabled = true;
+
+renderFibButtons();
+updateResults(false);
+</script>
+</body>
+</html>
